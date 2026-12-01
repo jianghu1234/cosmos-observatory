@@ -67,8 +67,10 @@ def collect_reads(args, run_id, category, stop, started_at, samples):
                 raise ValueError("summary response has no object count")
             if category != "summary" and not isinstance(document.get("items"), list):
                 raise ValueError("list response has no items array")
-            if category == "no_hit_search" and document["items"]:
-                raise ValueError("the no-hit query unexpectedly found objects")
+            if category == "no_hit_search":
+                if document["items"]:
+                    raise ValueError("the no-hit query unexpectedly found objects")
+                sample["scan_limited"] = document.get("scan_limited") is True
             sample["ok"] = True
         except (OSError, HTTPException, ValueError) as error:
             sample["ok"] = False
@@ -88,6 +90,7 @@ def summarize_reads(samples):
         "requests": len(samples),
         "successful_requests": len(durations),
         "errors": len(samples) - len(durations),
+        "scan_limited_responses": sum(sample.get("scan_limited", False) for sample in samples),
         "latency_ms": {},
         "samples": samples,
     }
@@ -180,6 +183,7 @@ def receipt_metrics(receipt):
         "network_errors": stats.get("network_errors"),
         "timeouts": stats.get("timeouts"),
         "retries": stats.get("retries"),
+        "interrupted_requests": stats.get("interrupted_requests"),
         "latency_ms": {"mean": stats.get("average_latency_ms"), "max": stats.get("max_latency_ms")},
     }
 
@@ -232,6 +236,8 @@ def benchmark(args, verify_receipt):
         report["applied_config"] = receipt["config"]
         report["ingest"] = receipt_metrics(receipt)
         report["reconciliation"] = verify_receipt(receipt, observed)
+        if not report["reconciliation"]["ok"]:
+            report["recovery_reconciliation"] = verify_receipt(receipt, observed, recovery=True)
         report["ended_by_duration"] = report["ingest"]["finish_reason"] == "duration"
         report["ok"] = (
             report["reconciliation"]["ok"]

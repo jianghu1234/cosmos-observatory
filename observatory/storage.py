@@ -78,11 +78,14 @@ OBJECT_COLUMNS = """
     object.object_id, object.sequence, object.type_id, type.name AS type_name,
     object.name, object.timestamp_ms, object.batch_id, object.ordinal
 """
+OBJECT_POSITION = "(object.sequence, object.batch_id, object.ordinal)"
+OBJECT_ORDER = "object.sequence DESC, object.batch_id DESC, object.ordinal DESC"
 MAX_SQLITE_INT = 2**63 - 1
 MIB = 1024**2
 MIN_STORAGE_BYTES = 4 * MIB
 MAX_OBJECT_PAGE = 100
 MAX_SEARCH_LENGTH = 160
+SEARCH_SCAN_LIMIT = 4096
 MAX_RUNS_IN_MENU = 100
 TREND_MINUTES = 30
 READ_TIME_BUDGET_SECONDS = 1.25
@@ -455,28 +458,44 @@ class ObservatoryStore:
             if type_id is not None:
                 conditions.append("object.type_id = ?")
                 params.append(type_id)
+            if offset:
+                conditions.append(f"{OBJECT_POSITION} < (?, ?, ?)")
+                params.extend(offset)
+
+            scanned_through = None
             if query:
+                # Use the same keyset order to find the last row in this window
+                # and tell whether there are older candidates beyond it.
+                bounds = db.execute(
+                    f"""SELECT object.sequence, object.batch_id, object.ordinal
+                        FROM objects AS object
+                        WHERE {' AND '.join(conditions)}
+                        ORDER BY {OBJECT_ORDER} LIMIT 2 OFFSET ?""",
+                    (*params, SEARCH_SCAN_LIMIT - 1),
+                ).fetchall()
+                if len(bounds) == 2:
+                    scanned_through = tuple(bounds[0])
+                    conditions.append(f"{OBJECT_POSITION} >= (?, ?, ?)")
+                    params.extend(scanned_through)
                 conditions.append(
                     "(instr(lower(object.name), lower(?)) > 0 OR instr(object.object_id, ?) > 0)"
                 )
                 params.extend((query, query))
-            if offset:
-                conditions.append("(object.sequence, object.batch_id, object.ordinal) < (?, ?, ?)")
-                params.extend(offset)
-            params.append(limit + 1)
+
             sql = f"""SELECT {OBJECT_COLUMNS} FROM objects AS object
                       JOIN types AS type ON type.test_id = object.test_id
                          AND type.type_id = object.type_id
                       WHERE {' AND '.join(conditions)}
-                      ORDER BY object.sequence DESC, object.batch_id DESC, object.ordinal DESC
-                      LIMIT ?"""
-            rows = db.execute(sql, params).fetchall()
-        items = [self._object(row) for row in rows[:limit]]
-        next_cursor = None
+                      ORDER BY {OBJECT_ORDER} LIMIT ?"""
+            rows = db.execute(sql, (*params, limit + 1)).fetchall()
+        result = {"items": [self._object(row) for row in rows[:limit]], "next_cursor": None}
         if len(rows) > limit:
             row = rows[limit - 1]
-            next_cursor = encode_cursor(row["sequence"], row["batch_id"], row["ordinal"])
-        return {"items": items, "next_cursor": next_cursor}
+            result["next_cursor"] = encode_cursor(row["sequence"], row["batch_id"], row["ordinal"])
+        elif scanned_through is not None:
+            result["next_cursor"] = encode_cursor(*scanned_through)
+            result["scan_limited"] = True
+        return result
 
     def detail(self, run: str | None, object_id: str) -> dict:
         with self.reader() as db:

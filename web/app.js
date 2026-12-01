@@ -18,6 +18,7 @@ const state = {
   type: "",
   cursors: [""],
   nextCursor: null,
+  scanLimited: false,
   rowsSignature: "",
   summaryRequest: null,
   listRequest: null,
@@ -257,6 +258,7 @@ function resetSearch() {
   state.type = $("type-filter").value;
   state.cursors = [""];
   state.nextCursor = null;
+  state.scanLimited = false;
   state.rowsSignature = "";
 }
 
@@ -352,9 +354,10 @@ function showListStatus(message, error = false) {
 function updatePagination(length, nextCursor) {
   const page = state.cursors.length;
   $("page-status").textContent = "第 " + page + " 页 · " + length + " 条";
-  $("pagination").hidden = !length && page === 1;
+  $("pagination").hidden = !length && page === 1 && !nextCursor;
   $("page-prev").disabled = page <= 1;
   $("page-next").disabled = !nextCursor;
+  $("page-next").textContent = state.scanLimited ? "继续搜索" : "下一页";
 }
 
 async function loadList({ cursors = state.cursors, keepRows = false } = {}) {
@@ -382,21 +385,43 @@ async function loadList({ cursors = state.cursors, keepRows = false } = {}) {
       ? result.next_cursor : null;
     state.cursors = cursors;
     state.nextCursor = next;
+    state.scanLimited = Boolean(next) && result.scan_limited === true;
     const signature = JSON.stringify(items.map((item) => [item.id, item.name, item.type, item.updated_at]));
     if (signature !== state.rowsSignature) {
       $("object-rows").replaceChildren(...items.map(objectRow));
       state.rowsSignature = signature;
     }
     $("table-wrap").hidden = items.length === 0;
-    showListStatus(items.length ? "" : state.q || state.type ? "没有符合筛选条件的对象。" : "此运行轮次暂无观测对象。");
+    if (items.length) {
+      showListStatus("");
+    } else if (state.scanLimited) {
+      showListStatus("本段无匹配，仍可继续搜索。");
+    } else if (state.q && state.cursors.length > 1) {
+      showListStatus("本段无匹配，已检索到末尾。可返回上一页。");
+    } else {
+      showListStatus(state.q || state.type ? "没有符合筛选条件的对象。" : "此运行轮次暂无观测对象。");
+    }
     updatePagination(items.length, next);
   } catch {
     if (controller.signal.aborted || state.listRequest !== controller) return;
     showListStatus("对象列表加载失败，请刷新重试。", true);
-    if (!$("table-wrap").hidden) updatePagination($("object-rows").children.length, state.nextCursor);
+    if (!$("pagination").hidden) {
+      const visibleRows = $("table-wrap").hidden ? 0 : $("object-rows").children.length;
+      updatePagination(visibleRows, state.nextCursor);
+    }
   } finally {
     if (state.listRequest === controller) state.listRequest = null;
   }
+}
+
+async function movePage(cursors, source) {
+  const hadFocus = document.activeElement === source;
+  await loadList({ cursors });
+  const active = document.activeElement;
+  if (!hadFocus || $("pagination").hidden || (active !== source && active !== document.body)) return;
+  const other = source === $("page-next") ? $("page-prev") : $("page-next");
+  const target = source.disabled ? other : source;
+  if (!target.disabled) target.focus({ preventScroll: true });
 }
 
 function jsonDetails(label, value, size, source) {
@@ -503,10 +528,10 @@ $("filters").addEventListener("submit", (event) => {
 });
 $("type-filter").addEventListener("change", () => $("filters").requestSubmit());
 $("page-prev").addEventListener("click", () => {
-  if (state.cursors.length > 1) loadList({ cursors: state.cursors.slice(0, -1) });
+  if (state.cursors.length > 1) movePage(state.cursors.slice(0, -1), $("page-prev"));
 });
 $("page-next").addEventListener("click", () => {
-  if (state.nextCursor) loadList({ cursors: [...state.cursors, state.nextCursor] });
+  if (state.nextCursor) movePage([...state.cursors, state.nextCursor], $("page-next"));
 });
 $("detail").addEventListener("close", () => {
   state.detailRequest?.abort();
