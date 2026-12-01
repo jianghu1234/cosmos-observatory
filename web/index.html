@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="浏览宇宙万物观测站接收的对象和观测数据。">
+  <title>宇宙万物观测站</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span>宇宙万物观测站</a>
+      <p class="connection" id="connection" role="status" data-state="loading"><span aria-hidden="true"></span><span id="connection-text">正在连接</span></p>
+    </div>
+  </header>
+
+  <main class="shell" id="main">
+    <section class="overview" aria-labelledby="overview-title">
+      <div class="section-head overview-head">
+        <div>
+          <h1 id="overview-title">观测概览</h1>
+          <p id="last-ingest">正在读取最近入库时间</p>
+        </div>
+        <div class="controls">
+          <label class="control-label" for="run">运行轮次</label>
+          <select id="run" disabled><option value="">等待数据</option></select>
+          <button id="refresh" class="button" type="button">刷新</button>
+        </div>
+      </div>
+
+      <p class="notice error" id="summary-error" hidden></p>
+      <dl class="metrics">
+        <div class="metric primary"><dt>当前对象</dt><dd id="metric-objects">—</dd></div>
+        <div class="metric"><dt>已入库消息</dt><dd id="metric-messages">—</dd></div>
+        <div class="metric"><dt>拒收消息</dt><dd id="metric-invalid">—</dd></div>
+        <div class="metric"><dt>重复消息</dt><dd id="metric-duplicates">—</dd></div>
+      </dl>
+
+      <div class="analytics">
+        <section class="panel trend" aria-labelledby="trend-title">
+          <div class="panel-head">
+            <h2 id="trend-title">对象入库趋势</h2>
+            <span>对象 / 分钟</span>
+          </div>
+          <div class="plot">
+            <canvas id="chart" role="img" aria-label="每分钟入库趋势" hidden></canvas>
+            <p id="trend-empty" class="empty-message">正在读取趋势</p>
+          </div>
+        </section>
+        <section class="panel distribution" aria-labelledby="types-title">
+          <div class="panel-head">
+            <h2 id="types-title">对象类型</h2>
+            <span id="type-count"></span>
+          </div>
+          <p id="types-empty" class="empty-message">正在读取类型</p>
+          <ul id="type-distribution" class="type-distribution" hidden></ul>
+        </section>
+      </div>
+    </section>
+
+    <section class="panel objects" aria-labelledby="objects-title">
+      <div class="list-head">
+        <h2 id="objects-title">观测对象</h2>
+        <form id="filters" role="search" aria-label="查找观测对象">
+          <div class="search-field">
+            <label class="sr-only" for="q">对象名称或标识</label>
+            <input id="q" name="q" type="search" placeholder="搜索名称或标识" maxlength="160" autocomplete="off">
+          </div>
+          <label class="sr-only" for="type-filter">对象类型</label>
+          <select id="type-filter" name="type"><option value="">全部类型</option></select>
+          <button class="button filled" type="submit">搜索</button>
+        </form>
+      </div>
+      <p id="list-status" class="list-status" role="status">正在加载观测对象</p>
+      <div id="table-wrap" class="table-wrap" hidden>
+        <table>
+          <thead><tr><th scope="col">对象名称</th><th scope="col">类型</th><th scope="col">观测时间</th></tr></thead>
+          <tbody id="object-rows"></tbody>
+        </table>
+      </div>
+      <div class="pagination" id="pagination" hidden>
+        <p id="page-status"></p>
+        <div>
+          <button id="page-prev" class="button" type="button" disabled>上一页</button>
+          <button id="page-next" class="button" type="button" disabled>下一页</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="detail" aria-labelledby="detail-title">
+    <div class="detail-head">
+      <div class="detail-heading"><p>观测对象详情</p><h2 id="detail-title"></h2></div>
+      <form method="dialog"><button class="button" type="submit" autofocus>关闭</button></form>
+    </div>
+    <div id="detail-content" class="detail-content"></div>
+  </dialog>
+</body>
+</html>

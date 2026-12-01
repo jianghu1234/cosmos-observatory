@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+from pathlib import Path
 import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -20,6 +21,12 @@ SOCKET_TIMEOUT = 1.5
 BODY_TIMEOUT = 1.5
 BODY_CHUNK_BYTES = 64 * 1024
 DEFAULT_PAGE_SIZE = 25
+WEB_DIRECTORY = Path(__file__).resolve().parents[1] / "web"
+WEB_ROUTES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 OVERLOAD_BODY = b'{"error":"server_busy"}'
 OVERLOAD_RESPONSE = (
     b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -137,11 +144,16 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
         pass
 
     def _reply(self, status: int, payload: dict, *, close: bool = False) -> None:
-        encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False, separators=(",", ":")).encode()
+        encoded = json.dumps(
+            payload, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+        ).encode()
+        self._send(status, "application/json; charset=utf-8", encoded, close=close)
+
+    def _send(self, status: int, content_type: str, body: bytes, *, close: bool = False) -> None:
         try:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             if status == 503:
@@ -150,7 +162,8 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(encoded)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except OSError:
             # A disconnected generator may resend. SQLite remains authoritative.
             self.close_connection = True
@@ -168,7 +181,11 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
             LOGGER.exception("Observatory request failed")
             self._reply(500, {"error": "internal_error"}, close=True)
             return
-        self._reply(200, payload)
+        if isinstance(payload, tuple):
+            content_type, body = payload
+            self._send(200, content_type, body)
+        else:
+            self._reply(200, payload)
 
     def _target(self):
         try:
@@ -263,7 +280,10 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self._dispatch(self._get, close_errors=True)
 
-    def _get(self) -> dict:
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+    def _get(self) -> dict | tuple[str, bytes]:
         lengths = self.headers.get_all("Content-Length", [])
         if self.headers.get_all("Transfer-Encoding") or (
             lengths and (len(lengths) != 1 or lengths[0].strip() != "0")
@@ -272,6 +292,12 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
         target = self._target()
         store = self.server.store
         path = target.path
+        if path in WEB_ROUTES:
+            filename, content_type = WEB_ROUTES[path]
+            try:
+                return content_type, (WEB_DIRECTORY / filename).read_bytes()
+            except FileNotFoundError as error:
+                raise HttpProblem(404, "asset_not_found") from error
         if path == "/healthz":
             _query(target.query, set())
             return {
@@ -290,6 +316,11 @@ class ObservatoryHandler(BaseHTTPRequestHandler):
             return store.objects(
                 options.get("run"), type_id, options.get("q", ""), limit, options.get("cursor", ""),
             )
+        if path == "/api/object":
+            options = _query(target.query, {"run", "id"})
+            if not options.get("id"):
+                raise HttpProblem(400, "missing_object_id")
+            return store.detail(options.get("run"), options["id"])
         if path.startswith("/api/objects/"):
             run = _query(target.query, {"run"}).get("run")
             try:
