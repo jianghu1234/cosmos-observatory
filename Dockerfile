@@ -1,0 +1,20 @@
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM ${PYTHON_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OBS_HOST=0.0.0.0 \
+    OBS_PORT=8000 \
+    OBS_DATA_DIR=/data
+
+WORKDIR /app
+RUN mkdir /data && chown 10001:10001 /data
+COPY observatory/ /app/observatory/
+COPY web/ /app/web/
+
+USER 10001:10001
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import http.client, os; c = http.client.HTTPConnection('127.0.0.1', int(os.environ['OBS_PORT']), timeout=2); c.request('GET', '/healthz'); raise SystemExit(c.getresponse().status != 200)"]
+
+CMD ["python", "-m", "observatory"]

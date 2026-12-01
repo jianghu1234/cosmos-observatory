@@ -1,0 +1,1 @@
+# Python 3.12 with sqlite3. All runtime dependencies are in the standard library.

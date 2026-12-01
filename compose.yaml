@@ -1,0 +1,48 @@
+services:
+  app:
+    build:
+      context: .
+      args:
+        - PYTHON_IMAGE
+    platform: "${OBS_PLATFORM:-linux/arm64}"
+    init: true
+    read_only: true
+    security_opt:
+      - "no-new-privileges:true"
+    ports:
+      - "127.0.0.1:${OBS_HOST_PORT:-8000}:8000"
+    environment:
+      OBS_STORAGE_BYTES: "${OBS_STORAGE_BYTES:-20401094656}"
+    volumes:
+      - data:/data
+    cpus: 4.0
+    mem_limit: 4g
+    memswap_limit: 4g
+    logging:
+      driver: json-file
+      options:
+        max-size: "8m"
+        max-file: "2"
+
+  generator:
+    profiles: [generator]
+    image: talkingdata/flightgen:exam-v4-f1
+    platform: linux/arm64
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${OBS_GENERATOR_PORT:-9001}:9001"
+    volumes:
+      - generator-runs:/runs
+    cpuset: "0"
+    cpus: 1.0
+    mem_limit: 256m
+    memswap_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "8m"
+        max-file: "2"
+
+volumes:
+  data:
+  generator-runs:
